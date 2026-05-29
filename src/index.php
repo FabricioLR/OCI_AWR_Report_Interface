@@ -1,6 +1,23 @@
 <?php
 $rootCompartmentId = getenv("ROOT_COMPARTMENT_ID"); 
 
+if (isset($_GET['action']) && $_GET['action'] === 'cached'){
+    header('Content-Type: application/json');
+    $content = file_get_contents('storage/cached.html');
+
+    if ($content == false) {
+        http_response_code(500);
+        echo json_encode(["status" => "error", "message" => "Cannot load cached awr report"]);
+        exit;
+    }
+
+    echo json_encode([
+        "status" => "success",
+        "report_html" => $content
+    ]);
+    exit;
+}
+
 // ==========================================
 // ROTA 1: Buscar Lista de Compartimentos
 // ==========================================
@@ -120,6 +137,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'generate_report') {
             throw new Exception("Erro no motor Oracle: " . $details);
         }
 
+        file_put_contents("storage/cached.html", $reportOutput['data']['content']);
+
         echo json_encode([
             "status" => "success",
             "report_html" => $reportOutput['data']['content']
@@ -226,12 +245,11 @@ if (isset($_GET['action']) && $_GET['action'] === 'generate_report') {
     </div>
 
     <script>
-        // Intervalo padrão inicial de 24 horas
         const now = new Date();
         const yesterday = new Date(now.getTime() - (24 * 60 * 60 * 1000));
         document.getElementById('time_end').value = now.toISOString().slice(0, 16);
         document.getElementById('time_start').value = yesterday.toISOString().slice(0, 16);
-
+        
         let cachedReportHtml = "";
         const compDropdown = document.getElementById('compartment_id');
         const dbDropdown = document.getElementById('managed_db_id');
@@ -244,7 +262,43 @@ if (isset($_GET['action']) && $_GET['action'] === 'generate_report') {
         const downloadBtn = document.getElementById('downloadBtn');
         const reportFrame = document.getElementById('reportFrame');
         const placeholder = document.getElementById('placeholderText');
+        
+        const queryString = window.location.search;
+        const urlParams = new URLSearchParams(queryString);
+        const cached = urlParams.get('cached');
+        
+        if (cached == "true"){
+            (async () => {try {
+                const response = await fetch(`index.php?action=cached`);
+                const result = await response.json();
 
+                if (response.ok && result.status === 'success') {
+                    cachedReportHtml = result.report_html;
+                    const doc = reportFrame.contentWindow.document;
+                    doc.open(); doc.write(cachedReportHtml); doc.close();
+
+                    placeholder.classList.add('hidden');
+                    reportFrame.classList.remove('hidden');
+                    downloadBtn.disabled = false;
+                    fullscreenBtn.disabled = false; 
+
+                    alertBox.textContent = "Relatório AWR gerado com sucesso.";
+                    alertBox.className = "mt-4 p-3 rounded-md text-sm bg-emerald-50 text-emerald-800 border-emerald-200";
+                } else {
+                    throw new Error(result.message);
+                }
+            } catch (err) {
+                placeholder.classList.remove('hidden');
+                reportFrame.classList.add('hidden');
+                downloadBtn.disabled = true;
+                fullscreenBtn.disabled = true;
+                alertBox.textContent = err.message;
+                alertBox.className = "mt-4 p-3 rounded-md text-sm bg-rose-50 text-rose-800 border-rose-200";
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = "Gerar Relatório AWR";
+            }})()
+        }
         // Buscar compartimentos ao carregar
         document.addEventListener('DOMContentLoaded', async () => {
             try {
@@ -304,6 +358,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'generate_report') {
         // Evento de submissão do formulário para gerar o relatório
         document.getElementById('awrForm').addEventListener('submit', async function(e) {
             e.preventDefault();
+            console.log(dbDropdown.textContent)
             const managedDbId = dbDropdown.value;
             const rawStart = document.getElementById('time_start').value;
             const rawEnd = document.getElementById('time_end').value;
